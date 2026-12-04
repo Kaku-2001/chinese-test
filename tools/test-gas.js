@@ -408,4 +408,68 @@ r = gs.call('api_submit', STUDENT, '1', a[0], a[1], null, a[2], a[3]);
 assert.ok(r.ok && r.result.items.every(function (d) { return d.options.length === 0; }), JSON.stringify(r));
 assert.strictEqual(gs.sheets['解答明細'][1][10], '');
 
+// 11) 複数の回：今週の回より前の、まだ受けていない回も選んで受けられる（どの回も1回だけ）
+function multi(setting, back) {
+  var tb = tables();
+  tb['設定'][2][1] = setting;
+  if (back !== undefined) tb['設定'].push(['前の回も受けられる', back, '']);
+  tb['語リスト'].push([2, '全員', '再见', 'zai4jian4', 'さようなら'], [2, '全員', '学生', 'xue2sheng', '学生'],
+    [3, '全員', '中国', 'zhong1guo2', '中国'], [3, '全員', '日本', 'ri4ben3', '日本'],
+    [4, 'zzzzzz', '苹果', 'ping2guo3', 'りんご'], ['例', '全員', '见本', 'jian4ben3', '見本']);
+  return sim.load(tb);
+}
+function roundsOf(st) { return st.rounds.map(function (x) { return x.round + (x.current ? '*' : ''); }); }
+// 「前の回も受けられる」の行がなければオン。今週の回が先、前の回は古い順。自分に問題のない回・「例」は出ない
+gs = multi(3);
+st = gs.call('api_status', STUDENT);
+assert.deepStrictEqual(roundsOf(st), ['3*', '1', '2'], JSON.stringify(st.rounds));
+assert.strictEqual(st.round, '3');
+assert.strictEqual(st.rounds[2].countWords, 2);
+assert.strictEqual(st.rounds[1].count, 4 + 2 + 2 + 1);
+// 前の回を受けて提出：その回として記録され、一覧から消える
+t = gs.call('api_start', STUDENT, { round: '2' });
+assert.ok(t.ok && t.round === '2' && t.questions.length === 2, JSON.stringify(t));
+r = gs.call('api_submit', STUDENT, '2', t.questions.map(function (q) { return { type: q.type, prompt: q.prompt, choice: q.options[0] }; }), [], null, [], []);
+assert.ok(r.ok && r.result.round === '2', JSON.stringify(r));
+assert.strictEqual(gs.sheets['提出'][1][1], '2');
+st = gs.call('api_status', STUDENT);
+assert.deepStrictEqual(roundsOf(st), ['3*', '1']);
+assert.ok(!st.submitted);
+r = gs.call('api_submit', STUDENT, '2', [], [], null, [], []);
+assert.ok(!r.ok && /提出済み/.test(r.error), JSON.stringify(r));
+assert.ok(!gs.call('api_start', STUDENT, { round: '2' }).ok);
+// 今週の回より後の回・「例」・自分に問題のない回は受けられない
+assert.ok(!gs.call('api_start', STUDENT, { round: '4' }).ok);
+assert.ok(!gs.call('api_start', STUDENT, { round: '例' }).ok);
+r = gs.call('api_submit', STUDENT, '4', [], [], null, [], []);
+assert.ok(!r.ok, JSON.stringify(r));
+// 古い画面（回を送らない）は今週の回を受ける
+t = gs.call('api_start', STUDENT);
+assert.ok(t.ok && t.round === '3', JSON.stringify(t));
+// 「前の回も受けられる」がオフなら、今週の回だけ（今までどおり）
+gs = multi(3, false);
+st = gs.call('api_status', STUDENT);
+assert.deepStrictEqual(roundsOf(st), ['3*']);
+assert.ok(!gs.call('api_start', STUDENT, { round: '1' }).ok);
+assert.ok(!gs.call('api_submit', STUDENT, '1', [], [], null, [], []).ok);
+// 今週の回に何回分も書ける（「1,3」「1-2」「１〜３」）。最後の回が「今週の回」
+gs = multi('1,3', false);
+st = gs.call('api_status', STUDENT);
+assert.deepStrictEqual(roundsOf(st), ['1*', '3*']);
+assert.strictEqual(st.round, '3');
+assert.ok(gs.call('api_start', STUDENT, { round: '1' }).ok && !gs.call('api_start', STUDENT, { round: '2' }).ok);
+assert.deepStrictEqual(roundsOf(multi('1-2', false).call('api_status', STUDENT)), ['1*', '2*']);
+assert.deepStrictEqual(roundsOf(multi('１〜３', false).call('api_status', STUDENT)), ['1*', '2*', '3*']);
+// 受付がオフなら、どの回も受けられない
+gs = multi(3);
+gs.sheets['設定'][3][1] = false;
+st = gs.call('api_status', STUDENT);
+assert.deepStrictEqual(st.rounds, []);
+assert.ok(!gs.call('api_start', STUDENT, { round: '1' }).ok);
+// プレビューは今までどおり、どの回でも
+gs = multi(3);
+st = gs.call('api_status', PREVIEW);
+assert.deepStrictEqual(st.rounds, ['1', '2', '3', '4', '例']);
+assert.ok(gs.call('api_start', PREVIEW, { round: '4', as: 'zzzzzz' }).ok);
+
 console.log('OK   apps-script/Code.gs（手元のシミュレーション）');

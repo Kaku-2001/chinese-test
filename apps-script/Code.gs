@@ -2,6 +2,8 @@
  * 中国語 単語テスト（Googleスプレッドシート + Apps Script）
  *
  * 学生は受験コードで入り、「今週の回」のテストを1回だけ受けられる。
+ * 「今週の回」には「5,6」「4-6」のように何回分も書ける。「前の回も受けられる」がオン（行がないときもオン）なら、
+ * まだ受けていない前の回も一覧から選んで受けられる（どの回も1人1回だけ）。
  * 出題は 単語（語リスト）・穴埋め・並べ替え（語順の違う文から正しいもの、または正しくないものを1つ選ぶ）・聴解（音声を聞いて選ぶ）・
  * イラスト（絵 A〜F を見て、文に合う絵を選ぶ）・読解・スピーキング（指定した拼音を発音して録音）の組み合わせ。
  * スピーキングの録音はGoogleドライブの「録音フォルダ」に保存し、評価は先生が「スピーキング提出」シートに書き込む。
@@ -46,6 +48,7 @@ var HEAD = {
 var RESULT_SHEETS = ['subs', 'rsubs', 'csubs', 'lsubs', 'osubs', 'psubs']; // 回ごとの点数を記録するシート（単語・読解・穴埋め・聴解・並べ替え・イラスト）
 // 後から追加した設定。「初期設定」を押すと、今ある「設定」シートの下に足される
 var EXTRA_SETTINGS = [
+  ['前の回も受けられる', true, 'オンなら、今週の回より前で、まだ受けていない回も選んで受けられます（休んだ回をあとから受けるため）。オフなら今週の回だけ'],
   ['穴埋めの見出し', '穴埋め', '「穴埋め」シートの問題の見出し。空欄のない4択（拼音の規則の問題など）に使うときは「拼音」などに変えられます'],
   ['聴解の見出し', '聴解', '「聴解」シートの問題の見出し'],
   ['並べ替えの見出し', '並べ替え', '「並べ替え」シートの問題の見出し'],
@@ -115,7 +118,7 @@ function setupSheets() {
     var rowsS = [
       ['項目', '値', '説明'],
       ['講座名', '中国語講座', 'テストページの見出しに表示されます'],
-      ['今週の回', 1, '学生はこの回のテストを1回だけ受けられます。毎週ここを書き換えます'],
+      ['今週の回', 1, '学生はこの回のテストを1回だけ受けられます。毎週ここを書き換えます（「5,6」「4-6」のように何回分も書けます）'],
       ['受付', true, 'オフにするとテストを受けられません（結果の閲覧はできます）']
     ];
     KINDS.forEach(function (k) { rowsS.push(['出題：' + KIND_LABEL[k], true, KIND_HELP[k] + '。オンの形式で、できるだけ均等に出題します']); });
@@ -439,6 +442,7 @@ function appGuide_() {
 var API = { api_status: api_status, api_start: api_start, api_submit: api_submit, api_result: api_result };
 function doPost(e) {
   var out;
+  ROWS_CACHE = {};
   try {
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var fn = Object.prototype.hasOwnProperty.call(API, req.fn) ? API[req.fn] : null;
@@ -471,21 +475,25 @@ function api_status(code) {
   var history = Object.keys(byRound).map(function (k) { return byRound[k]; })
     .sort(function (a, b) { return b.t - a.t; })
     .map(function (h) { return { round: h.round, date: h.date, correct: h.correct, total: h.total, speak: h.speak }; });
-  var nWords = s.round ? wordsFor_(st.code, s.round).length : 0;
-  var nReading = 0;
-  if (s.round) readingFor_(st.code, s.round).forEach(function (p) { nReading += p.questions.length; });
-  var nCloze = s.round ? clozeFor_(st.code, s.round).length : 0;
-  var nOrder = s.round ? orderFor_(st.code, s.round).length : 0;
-  var nListen = s.round ? listenFor_(st.code, s.round).length : 0;
-  var nSpeak = s.round ? speakFor_(st.code, s.round).length : 0;
-  var nPic = s.round ? picCount_(picFor_(st.code, s.round)) : 0;
-  return {
+  var pool = allWords_();
+  var cur = s.round ? roundCounts_(st.code, s.round, pool) : roundCounts_('\u0000', '\u0000', []);
+  // 今受けられる回（まだ提出していなくて、問題のある回）。今週の回が先、そのあとに前の回を古い順に
+  var cand = s.open ? s.rounds.slice() : [];
+  var max = maxRound_(s.rounds);
+  if (s.open && s.back && max !== null) {
+    allRounds_().forEach(function (r) { if (/^\d+$/.test(r) && Number(r) < max && cand.indexOf(r) < 0) cand.push(r); });
+  }
+  var rounds = [];
+  cand.forEach(function (r) {
+    if (byRound[r]) return;
+    var c = r === s.round ? cur : roundCounts_(st.code, r, pool);
+    if (c.count) rounds.push(Object.assign({ round: r, current: s.rounds.indexOf(r) >= 0 }, c));
+  });
+  return Object.assign({
     ok: true, course: s.course, name: st.name, round: s.round, open: s.open,
-    submitted: history.some(function (h) { return h.round === s.round; }),
-    count: nWords + nCloze + nOrder + nListen + nPic + nReading + nSpeak, countWords: nWords, countCloze: nCloze, countOrder: nOrder,
-    countListen: nListen, countPic: nPic, countReading: nReading, countSpeak: nSpeak,
+    submitted: !!byRound[s.round], rounds: rounds,
     labels: s.labels, history: history
-  };
+  }, cur);
 }
 
 /** テスト開始：問題と選択肢だけを返す（正解は返さない）。プレビューでは opts.round と opts.as を使う */
@@ -500,8 +508,10 @@ function api_start(code, opts) {
     st = findStudent_(code);
     if (!st) return fail_('コードが見つかりません。');
     if (!s.open || !s.round) return fail_('現在、テストの受付はしていません。');
-    if (hasSubmitted_(st.code, s.round)) return fail_('第' + s.round + '回はすでに提出済みです。結果はホーム画面から確認できます。');
-    round = s.round; as = st.code;
+    round = normRound_(opts && opts.round) || s.round; // 古い画面は回を送らない（今週の回）
+    if (!roundOpen_(round, s)) return fail_('第' + round + '回は今は受けられません。ホームに戻ってください。');
+    if (hasSubmitted_(st.code, round)) return fail_('第' + round + '回はすでに提出済みです。結果はホーム画面から確認できます。');
+    as = st.code;
   }
   var pool = allWords_();
   var list = wordsFor_(as, round, pool);
@@ -555,20 +565,21 @@ function api_submit(code, round, answers, readingAnswers, opts, clozeAnswers, li
     if (!st) return fail_('コードが見つかりません。');
     var s = readSettings_();
     if (!s.open) return fail_('受付が終了したため、提出できませんでした。');
-    if (normRound_(round) !== s.round) return fail_('テストの回が切り替わったため、提出できませんでした。ホームに戻ってください。');
-    if (hasSubmitted_(st.code, s.round)) return fail_('第' + s.round + '回はすでに提出済みです。');
+    var rd = normRound_(round);
+    if (!roundOpen_(rd, s)) return fail_('テストの回が切り替わったため、提出できませんでした。ホームに戻ってください。');
+    if (hasSubmitted_(st.code, rd)) return fail_('第' + rd + '回はすでに提出済みです。');
 
     var now = new Date();
-    var list = wordsFor_(st.code, s.round), reading = readingFor_(st.code, s.round), cloze = clozeFor_(st.code, s.round);
-    var listen = listenFor_(st.code, s.round), speak = speakFor_(st.code, s.round), order = orderFor_(st.code, s.round);
-    var pic = picFor_(st.code, s.round);
+    var list = wordsFor_(st.code, rd), reading = readingFor_(st.code, rd), cloze = clozeFor_(st.code, rd);
+    var listen = listenFor_(st.code, rd), speak = speakFor_(st.code, rd), order = orderFor_(st.code, rd);
+    var pic = picFor_(st.code, rd);
     var recs = recordingsFor_(speak, speakAnswers);
     if (typeof recs === 'string') return fail_(recs);
     var urls; // 録音を先に保存する。保存できなければ何も記録せず、もう一度提出してもらう
-    try { urls = saveRecordings_(s, st, recs); }
+    try { urls = saveRecordings_(s, st, recs, rd); }
     catch (e) { console.error(e); return fail_('録音を保存できませんでした。少し待ってから、もう一度「提出する」を押してください。'); }
     var g2 = grade_(list, reading, answers, readingAnswers, cloze, clozeAnswers, listen, listenAnswers, order, orderAnswers, pic, picAnswers);
-    var head = [now, s.round, st.code, st.name];
+    var head = [now, rd, st.code, st.name];
     if (list.length) {
       writeRows_(SHEET.subs, HEAD.subs, [head.concat([g2.vCorrect, list.length, g2.vCorrect / list.length])]);
       writeRows_(SHEET.detail, HEAD.detail, g2.items.map(function (d) {
@@ -625,7 +636,7 @@ function api_submit(code, round, answers, readingAnswers, opts, clozeAnswers, li
       }));
     }
     SpreadsheetApp.flush();
-    return { ok: true, result: { round: s.round, date: fmtDate_(now), correct: g2.correct, total: g2.total, items: g2.items, reading: g2.reading,
+    return { ok: true, result: { round: rd, date: fmtDate_(now), correct: g2.correct, total: g2.total, items: g2.items, reading: g2.reading,
       cloze: g2.cloze, order: g2.order, listen: listenOut_(g2.listen), pic: g2.pic, speak: speakOut_(speak, recs, s, false), labels: s.labels } };
   } finally {
     lock.releaseLock();
@@ -743,6 +754,13 @@ function grade_(list, reading, answers, readingAnswers, cloze, clozeAnswers, lis
 
 /** プレビュー用のホーム情報：問題が登録されている回と、学生の一覧 */
 function previewStatus_(s) {
+  var students = rows_(SHEET.students, HEAD.students.length)
+    .filter(function (r) { return normCode_(r[0]); })
+    .map(function (r) { return { code: normCode_(r[0]), name: norm_(r[1]) }; });
+  return { ok: true, preview: true, course: s.course, round: s.round, rounds: allRounds_(), students: students };
+}
+/** 問題が登録されている回の一覧（だれ向けかは問わない） */
+function allRounds_() {
   var rounds = {};
   allWords_().forEach(function (w) { if (w.round) rounds[w.round] = true; });
   rows_(SHEET.rtext, HEAD.rtext.length).forEach(function (r) { var rd = normRound_(r[0]); if (rd && norm_(r[2])) rounds[rd] = true; });
@@ -751,11 +769,7 @@ function previewStatus_(s) {
   rows_(SHEET.listen, HEAD.listen.length).forEach(function (r) { var rd = normRound_(r[0]); if (rd && norm_(r[2])) rounds[rd] = true; });
   rows_(SHEET.speak, HEAD.speak.length).forEach(function (r) { var rd = normRound_(r[0]); if (rd && norm_(r[2])) rounds[rd] = true; });
   rows_(SHEET.pic, HEAD.pic.length).forEach(function (r) { var rd = normRound_(r[0]); if (rd && norm_(r[3])) rounds[rd] = true; });
-  var list = Object.keys(rounds).sort(function (a, b) { return (Number(a) - Number(b)) || a.localeCompare(b); });
-  var students = rows_(SHEET.students, HEAD.students.length)
-    .filter(function (r) { return normCode_(r[0]); })
-    .map(function (r) { return { code: normCode_(r[0]), name: norm_(r[1]) }; });
-  return { ok: true, preview: true, course: s.course, round: s.round, rounds: list, students: students };
+  return Object.keys(rounds).sort(function (a, b) { return (Number(a) - Number(b)) || a.localeCompare(b); });
 }
 function isPreview_(code, s) { var c = normCode_(code); return !!c && !!s.preview && c === s.preview; }
 function previewAs_(opts) { return normCode_(opts && opts.as) || '\u0000'; } // 空なら「全員」の問題だけ
@@ -1023,9 +1037,12 @@ function readSettings_() {
     kinds = mode === '中→日' ? ['hm'] : mode === '日→中' ? ['mh'] : ['hm', 'mh'];
   }
   if (!kinds.length) kinds = ['hm'];
+  var rounds = parseRounds_(map['今週の回']);
   return {
     course: norm_(map['講座名']) || '中国語講座',
-    round: normRound_(map['今週の回']),
+    round: rounds.length ? rounds[rounds.length - 1] : '',
+    rounds: rounds,
+    back: !('前の回も受けられる' in map) || isOn_(map['前の回も受けられる']),
     open: isOn_(map['受付']),
     kinds: kinds,
     pinyin: !(map['拼音を表示'] === false || norm_(map['拼音を表示']).toUpperCase() === 'FALSE'),
@@ -1037,6 +1054,38 @@ function readSettings_() {
     labels: { cloze: norm_(map['穴埋めの見出し']) || '穴埋め', order: norm_(map['並べ替えの見出し']) || '並べ替え', listen: norm_(map['聴解の見出し']) || '聴解',
       speak: norm_(map['スピーキングの見出し']) || 'スピーキング', pic: norm_(map['イラストの見出し']) || 'イラスト' }
   };
+}
+
+/** 「今週の回」の欄 → 回の一覧。「6」→ ['6']、「5,6」「5、6」→ ['5','6']、「4-6」「4〜6」→ ['4','5','6'] */
+function parseRounds_(v) {
+  var out = [];
+  normRound_(v).split(/[,、，;；\s]+/).forEach(function (x) {
+    var m = x.match(/^(\d+)[-~〜ー－](\d+)$/);
+    if (m && Number(m[2]) >= Number(m[1]) && Number(m[2]) - Number(m[1]) < 100) {
+      for (var i = Number(m[1]); i <= Number(m[2]); i++) out.push(String(i));
+    } else if (x) out.push(x);
+  });
+  return out.filter(function (x, i) { return out.indexOf(x) === i; });
+}
+/** その回を今、学生が受けられるか（受付中で、今週の回に入っているか、前の回も受けられる設定でそれより前の回） */
+function roundOpen_(r, s) {
+  if (!s.open || !r) return false;
+  if (s.rounds.indexOf(r) >= 0) return true;
+  var max = maxRound_(s.rounds);
+  return s.back && max !== null && /^\d+$/.test(r) && Number(r) < max;
+}
+function maxRound_(list) {
+  var nums = list.filter(function (x) { return /^\d+$/.test(x); }).map(Number);
+  return nums.length ? Math.max.apply(null, nums) : null;
+}
+/** その学生のその回の問題の数（形式ごと） */
+function roundCounts_(code, round, pool) {
+  var c = { countWords: wordsFor_(code, round, pool).length, countReading: 0, countCloze: clozeFor_(code, round).length,
+    countOrder: orderFor_(code, round).length, countListen: listenFor_(code, round).length, countSpeak: speakFor_(code, round).length,
+    countPic: picCount_(picFor_(code, round)) };
+  readingFor_(code, round).forEach(function (p) { c.countReading += p.questions.length; });
+  c.count = c.countWords + c.countCloze + c.countOrder + c.countListen + c.countPic + c.countReading + c.countSpeak;
+  return c;
 }
 
 function isOn_(v) { return v === true || norm_(v).toUpperCase() === 'TRUE'; }
@@ -1265,7 +1314,7 @@ function recordingsFor_(speak, speakAnswers) {
   return out;
 }
 /** 録音を「録音フォルダ」の中の学生ごとのフォルダ（表示名_コード）に保存し、ファイルのURLを課題の順に返す（録音のない課題は空） */
-function saveRecordings_(s, st, recs) {
+function saveRecordings_(s, st, recs, round) {
   if (!recs.some(function (x) { return x; })) return recs.map(function () { return ''; });
   ensureSettingRows_();
   var ref = s.recFolder || ensureRecFolder_();
@@ -1274,7 +1323,7 @@ function saveRecordings_(s, st, recs) {
   var dir = studentFolder_(root, who, st.code);
   return recs.map(function (x, i) {
     if (!x) return '';
-    var file = '第' + s.round + '回_' + who + '_' + st.code + '_' + (i + 1) + '.' + x.ext;
+    var file = '第' + round + '回_' + who + '_' + st.code + '_' + (i + 1) + '.' + x.ext;
     return dir.createFile(Utilities.newBlob(x.bytes, x.mime, file)).getUrl();
   });
 }
@@ -1479,16 +1528,22 @@ function ensureSheet_(name, head) {
 }
 function writeRows_(name, head, rows) { // appendRow だと日時の表示形式が上書きされるため setValues を使う
   if (!rows.length) return;
+  ROWS_CACHE = {};
   var sh = ensureSheet_(name, head);
   sh.getRange(sh.getLastRow() + 1, 1, rows.length, head.length).setValues(rows);
 }
 
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
 function sheet_(name) { return ss_().getSheetByName(name); }
+/** 1回の呼び出しの中では、同じシートを何度も読まないようにとっておく（書き込んだら捨てる） */
+var ROWS_CACHE = {};
 function rows_(name, width) {
+  var key = name + '|' + width;
+  if (ROWS_CACHE[key]) return ROWS_CACHE[key];
   var sh = sheet_(name);
-  if (!sh || sh.getLastRow() < 2) return [];
-  return sh.getRange(2, 1, sh.getLastRow() - 1, width).getValues();
+  var out = !sh || sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, width).getValues();
+  ROWS_CACHE[key] = out;
+  return out;
 }
 function norm_(v) { return String(v == null ? '' : v).trim(); }
 /** 問題シートの「コード」欄がその学生に当てはまるか。「全員」のほか、「,」「、」やスペースで区切って何人分も書ける */

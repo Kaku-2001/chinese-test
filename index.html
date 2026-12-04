@@ -58,6 +58,8 @@ header h1{margin:0;font-size:1.45rem;line-height:1.35}
 .dot{width:.6rem;height:.6rem;border-radius:50%;background:var(--sub);flex:none}
 .dot.go{background:var(--jade)}
 .dot.done{background:var(--ok)}
+.round-item{display:grid;gap:8px}
+h3.sub{font-size:1rem;margin:10px 0 0;padding-top:14px;border-top:1px solid var(--line)}
 .q{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;display:grid;gap:10px}
 .q.unanswered{border-color:var(--ng)}
 .q-head{display:flex;justify-content:space-between;gap:8px;font-size:.8rem;color:var(--sub)}
@@ -375,32 +377,49 @@ button.pic-cell{cursor:zoom-in}
     refreshInstall();
     scrollTop();
   }
+  // 1回分の問題の数と形式（例：「全12問（単語8・穴埋め4）」）
+  function countText(c, lb){
+    var parts = [];
+    if (c.countWords) parts.push('単語' + c.countWords);
+    if (c.countCloze) parts.push(lb.cloze + c.countCloze);
+    if (c.countOrder) parts.push(lb.order + c.countOrder);
+    if (c.countListen) parts.push(lb.listen + c.countListen);
+    if (c.countPic) parts.push(lb.pic + c.countPic);
+    if (c.countReading) parts.push('読解' + c.countReading);
+    if (c.countSpeak) parts.push(lb.speak + c.countSpeak);
+    var kinds = parts.length > 1 ? '（' + parts.join('・') + '）'
+              : c.countReading ? '（読解）' : c.countCloze ? '（' + lb.cloze + '）' : c.countOrder ? '（' + lb.order + '）' : c.countListen ? '（' + lb.listen + '）' : c.countPic ? '（' + lb.pic + '）'
+              : c.countSpeak ? '（' + lb.speak + '）' : '';
+    return '全' + c.count + '問' + kinds;
+  }
   function nowHtml(st){
-    var h = '<section class="card">';
+    var h = '<section class="card">', lb = labels(st);
     h += '<h2>' + (st.name ? esc(st.name) + 'さん、' : '') + '今週のテスト</h2>';
+    // 受けられる回の一覧（古いサーバーは rounds を返さないので、今週の回だけにする）
+    var list = st.rounds || ((st.open && st.round && !st.submitted && st.count) ? [Object.assign({ round: st.round, current: true }, st)] : []);
+    var now = list.filter(function(x){ return x.current; }), back = list.filter(function(x){ return !x.current; });
     if (!st.open || !st.round){
       h += '<div class="state"><span class="dot"></span>現在、テストの受付はしていません</div>';
-    } else if (st.submitted){
-      h += '<div class="state"><span class="dot done"></span>第' + esc(st.round) + '回は提出済みです</div>';
-      h += '<button class="btn ghost" type="button" data-result="' + esc(st.round) + '">結果を見る</button>';
-    } else if (!st.count){
-      h += '<div class="state"><span class="dot"></span>第' + esc(st.round) + '回の問題はまだ準備中です</div>';
     } else {
-      var lb = labels(st), parts = [];
-      if (st.countWords) parts.push('単語' + st.countWords);
-      if (st.countCloze) parts.push(lb.cloze + st.countCloze);
-      if (st.countOrder) parts.push(lb.order + st.countOrder);
-      if (st.countListen) parts.push(lb.listen + st.countListen);
-      if (st.countPic) parts.push(lb.pic + st.countPic);
-      if (st.countReading) parts.push('読解' + st.countReading);
-      if (st.countSpeak) parts.push(lb.speak + st.countSpeak);
-      var kinds = parts.length > 1 ? '（' + parts.join('・') + '）'
-                : st.countReading ? '（読解）' : st.countCloze ? '（' + lb.cloze + '）' : st.countOrder ? '（' + lb.order + '）' : st.countListen ? '（' + lb.listen + '）' : st.countPic ? '（' + lb.pic + '）'
-                : st.countSpeak ? '（' + lb.speak + '）' : '';
-      h += '<div class="state"><span class="dot go"></span>第' + esc(st.round) + '回　全' + st.count + '問' + kinds + '</div>';
-      h += '<p class="muted">提出できるのは1回だけです。すべて答えてから提出してください。</p>';
-      if (st.countSpeak) h += '<p class="muted">' + esc(lb.speak) + 'は、拼音を声に出して読み、録音します。静かな場所で受けてください。マイクの使用を聞かれたら「許可」を選んでください。</p>';
-      h += '<button class="btn" type="button" id="startBtn">テストを受ける</button>';
+      if (st.submitted){
+        h += '<div class="state"><span class="dot done"></span>第' + esc(st.round) + '回は提出済みです</div>';
+        h += '<button class="btn ghost" type="button" data-result="' + esc(st.round) + '">結果を見る</button>';
+      } else if (!st.count){
+        h += '<div class="state"><span class="dot"></span>第' + esc(st.round) + '回の問題はまだ準備中です</div>';
+      }
+      var item = function(x){
+        return '<div class="round-item"><div class="state"><span class="dot go"></span>第' + esc(x.round) + '回　' + countText(x, lb) + '</div>' +
+          '<button class="btn" type="button" data-start="' + esc(x.round) + '">第' + esc(x.round) + '回を受ける</button></div>';
+      };
+      now.forEach(function(x){ h += item(x); });
+      if (back.length){
+        h += '<h3 class="sub">まだ受けていない前の回</h3><p class="muted">休んだ回も、ここから受けられます。</p>';
+        back.forEach(function(x){ h += item(x); });
+      }
+      if (list.length){
+        h += '<p class="muted">どの回も、提出できるのは1回だけです。すべて答えてから提出してください。</p>';
+        if (list.some(function(x){ return x.countSpeak; })) h += '<p class="muted">' + esc(lb.speak) + 'は、拼音を声に出して読み、録音します。静かな場所で受けてください。マイクの使用を聞かれたら「許可」を選んでください。</p>';
+      }
     }
     if (st.history.length) h += '<p class="muted">これまでに受けたテストの答えと解説は「過去の受験」で見られます。</p>';
     h += '</section>';
@@ -511,13 +530,15 @@ button.pic-cell{cursor:zoom-in}
   }
 
   /* ---------- テスト ---------- */
-  function startTest(btn){
+  function startTest(btn, round){
     S.pastGen++; S.pastLoading = {}; // テストを受けるときは、裏の読み込みをやめる
-    btn.disabled = true; btn.textContent = '問題を準備しています…';
-    call('api_start', S.code).then(function(res){
+    var label = btn.textContent;
+    document.querySelectorAll('[data-start]').forEach(function(x){ x.disabled = true; });
+    btn.textContent = '問題を準備しています…';
+    call('api_start', S.code, { round: round }).then(function(res){
       if (!res.ok){ loadHomeWith(res.error); return; }
       S.test = res; S.test.reading = res.reading || []; S.test.cloze = res.cloze || []; S.test.order = res.order || []; S.test.listen = res.listen || []; S.test.speak = res.speak || []; S.test.pic = res.pic || []; S.answers = {}; resetRec(); renderTest();
-    }, function(){ btn.disabled = false; btn.textContent = 'テストを受ける'; alertInline(netError()); });
+    }, function(){ document.querySelectorAll('[data-start]').forEach(function(x){ x.disabled = false; }); btn.textContent = label; alertInline(netError()); });
   }
   function loadHomeWith(msg){
     call('api_status', S.code).then(function(res){ if (res.ok){ S.status = res; } if (S.status.preview) renderPreviewHome(msg); else renderHome(msg); }, function(){ if (S.status.preview) renderPreviewHome(msg); else renderHome(msg); });
@@ -1103,7 +1124,7 @@ button.pic-cell{cursor:zoom-in}
     if (document.getElementById('zoom')){ closeZoom(); return; } // 大きく出した絵は、どこを押しても閉じる
     var b = e.target.closest('button'); if (!b) return;
     if (b.dataset.zoom){ openZoom(b.dataset.zoom, b.dataset.letter || ''); return; }
-    if (b.id === 'startBtn') startTest(b);
+    if (b.dataset.start) startTest(b, b.dataset.start);
     else if (b.id === 'pvStart') startPreview(b);
     else if (b.id === 'submitBtn'){ if (REC.key != null) stopRec(); renderBar(true); }
     else if (b.id === 'backBtn'){
