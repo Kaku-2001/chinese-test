@@ -16,8 +16,8 @@ function tables() {
       [1, '全員', '老师', 'lao3shi1', '先生'], [1, '全員', '朋友', 'peng2you', '友達']],
     '読解本文': [['回', 'コード', '本文番号', 'タイトル', '本文', '語注'],
       [1, '全員', 'p1', 'Qing1chao3 xi1hu2lu2', '把西葫芦qu4pi2。A4の紙、mp3、iPhone15、5G、B2B、COVID19。', '去皮qu4pi2 皮をむく\n好吃 hao3chi1 おいしい']],
-    '読解設問': [['本文番号', '設問', 'A', 'B', 'C', 'D', '正解'],
-      ['p1', '「qu4pi2」の意味は？', 'pi2をむく', '切る', 'qie1る', 'zhu3', 'A'],
+    '読解設問': [['本文番号', '設問', 'A', 'B', 'C', 'D', '正解', '解説'],
+      ['p1', '「qu4pi2」の意味は？', 'pi2をむく', '切る', 'qie1る', 'zhu3', 'A', '去皮 qu4pi2 は「皮をむく」'],
       ['p1', '本文に出てくるのは？', 'A4の紙', 'mp3', 'B2B', 'iPhone15', 'B']],
     '穴埋め': [['回', 'コード', '問題文', 'A', 'B', 'C', 'D', '正解', '解説'],
       ['例', '全員', '见本（　）', 'a', 'b', '', '', 'A', ''],
@@ -66,6 +66,8 @@ var a = answersFor(t);
 var r = gs.call('api_submit', PREVIEW, '1', a[0], a[1], { round: '1' }, a[2], a[3]);
 assert.ok(r.ok && r.result.preview, JSON.stringify(r));
 assert.deepStrictEqual(r.result.reading[0].questions.map(function (q) { return q.ok; }), [true, true]);
+// 読解の解説（「読解設問」H列・任意）は結果だけに出る。空欄なら空
+assert.deepStrictEqual(r.result.reading[0].questions.map(function (q) { return q.note; }), ['去皮 qùpí は「皮をむく」', '']);
 assert.deepStrictEqual(r.result.cloze.map(function (q) { return q.ok; }), [true, true]);
 assert.strictEqual(r.result.cloze[1].note, '你好 nǐhǎo：第3声が続く');
 assert.ok(r.result.listen[0].ok);
@@ -95,6 +97,7 @@ assert.ok(res.ok, JSON.stringify(res));
 assert.strictEqual(res.result.reading[0].title, 'Qīngchǎo xīhúlú');
 assert.deepStrictEqual(res.result.reading[0].notes, ['去皮qùpí 皮をむく', '好吃 hǎochī おいしい']);
 assert.deepStrictEqual(res.result.reading[0].questions.map(function (q) { return q.ok; }), [true, true]);
+assert.deepStrictEqual(res.result.reading[0].questions.map(function (q) { return q.note; }), ['去皮 qùpí は「皮をむく」', '']);
 assert.deepStrictEqual(res.result.cloze.map(function (q) { return [q.ok, q.note]; }),
   [[true, '衣服の量詞は「件」'], [true, '你好 nǐhǎo：第3声が続く']]);
 assert.strictEqual(res.result.total, 4 + 2 + 2 + 1);
