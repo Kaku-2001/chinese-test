@@ -1083,7 +1083,8 @@ button.pic-cell{cursor:zoom-in}
              '<span class="qt" lang="zh-CN">' + esc(q.text) + '</span>' +
              (hasOpt(q) ? allOpts(q.options, q.answer, q.choice, true) + (q.choice ? '' : '<span class="yours">あなたの解答：未回答</span>') :
              '<span class="ca">正解：<span lang="zh-CN">' + esc(q.answer) + '</span></span>' +
-             (q.ok ? '' : '<span class="yours">あなたの解答：' + (q.choice ? esc(q.choice) : '未回答') + '</span>')) + '</li>';
+             (q.ok ? '' : '<span class="yours">あなたの解答：' + (q.choice ? esc(q.choice) : '未回答') + '</span>')) +
+             (q.note ? '<span class="note">' + esc(q.note) + '</span>' : '') + '</li>';
       });
       h += '</ul></section>';
     });

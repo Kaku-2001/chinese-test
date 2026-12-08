@@ -26,7 +26,7 @@ var HEAD = {
   subs: ['提出日時', '回', 'コード', '表示名', '正答数', '問題数', '正答率'],
   detail: ['提出日時', '回', 'コード', '表示名', '簡体字', '拼音', '意味', '形式', '学生の解答', '正誤', '選択肢'],
   rtext: ['回', 'コード', '本文番号', 'タイトル', '本文', '語注（1行に1つ）'],
-  rq: ['本文番号', '設問', '選択肢A', '選択肢B', '選択肢C', '選択肢D', '正解（A〜D）'],
+  rq: ['本文番号', '設問', '選択肢A', '選択肢B', '選択肢C', '選択肢D', '正解（A〜D）', '解説（任意）'],
   rsubs: ['提出日時', '回', 'コード', '表示名', '正答数', '問題数', '正答率'],
   rdetail: ['提出日時', '回', 'コード', '表示名', '本文番号', '設問', '正解', '学生の解答', '正誤'],
   cloze: ['回', 'コード', '問題文', '選択肢A', '選択肢B', '選択肢C', '選択肢D', '正解（A〜D）', '解説（任意）'],
@@ -684,7 +684,7 @@ function grade_(list, reading, answers, readingAnswers, cloze, clozeAnswers, lis
       var answer = q.options[q.answer];
       var ok = !!choice && choice === answer;
       rTotal++; if (ok) rCorrect++;
-      return { text: q.text, answer: answer, choice: choice, ok: ok, options: q.options };
+      return { text: q.text, answer: answer, choice: choice, ok: ok, note: q.note, options: q.options };
     }) };
   });
   var cans = Array.isArray(clozeAnswers) ? clozeAnswers.slice(0, 500) : [];
@@ -804,10 +804,10 @@ function api_result(code, round) {
     var pid = norm_(x[2]);
     if (pid && !texts[pid]) texts[pid] = { title: pinyinText_(x[3]), text: pinyinText_(x[4]), notes: splitNotes_(x[5]) };
   });
-  var ropts = {}; // 本文番号＋設問 → 「読解設問」シートの今の選択肢
+  var ropts = {}, rnotes = {}; // 本文番号＋設問 → 「読解設問」シートの今の選択肢と解説
   rows_(SHEET.rq, HEAD.rq.length).forEach(function (x) {
     var k = norm_(x[0]) + '\n' + pinyinText_(x[1]);
-    if (!(k in ropts)) ropts[k] = sheetOptions_(x, 2, pinyinText_);
+    if (!(k in ropts)) { ropts[k] = sheetOptions_(x, 2, pinyinText_); rnotes[k] = pinyinText_(x[7]); }
   });
   var reading = [], byPid = {};
   rows_(SHEET.rdetail, HEAD.rdetail.length).filter(mine).forEach(function (x) {
@@ -819,7 +819,7 @@ function api_result(code, round) {
     }
     var c = norm_(x[7]), qt = norm_(x[5]), qa = norm_(x[6]);
     byPid[pid].questions.push({ text: qt, answer: qa, choice: c === UNANSWERED ? '' : c, ok: norm_(x[8]) === '○',
-      options: optionsIf_(ropts[pid + '\n' + pinyinText_(qt)], qa) });
+      note: rnotes[pid + '\n' + pinyinText_(qt)] || '', options: optionsIf_(ropts[pid + '\n' + pinyinText_(qt)], qa) });
   });
   // 穴埋め：解説は「穴埋め」シートの現在の内容を添える（拼音を直す前に記録した行でも見つかるよう、変換してから照らし合わせる）
   var notes = {}, copts = {};
@@ -1499,7 +1499,7 @@ function readingFor_(code, round) {
       options.push(o);
     }
     if (options.length < 2 || answer < 0) return;
-    (qs[pid] || (qs[pid] = [])).push({ text: text, options: options, answer: answer });
+    (qs[pid] || (qs[pid] = [])).push({ text: text, options: options, answer: answer, note: pinyinText_(r[7]) });
   });
   var seen = {}, out = [];
   rows_(SHEET.rtext, HEAD.rtext.length).forEach(function (r) {
